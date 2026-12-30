@@ -50,6 +50,14 @@ li { padding: 8px 0; border-top: 1px solid var(--line); }
 li:first-child { border-top: 0; }
 section { overflow-wrap: anywhere; }
 .text { white-space: pre-wrap; margin: 0; }
+.recent { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.recent button { padding: 6px 12px; background: rgba(255,255,255,.14); color: #fff; font-size: 14px; }
+.actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.actions button { padding: 8px 14px; font-size: 14px; background: var(--bg); color: var(--text); border: 1px solid var(--line); }
+.filter { width: 100%; margin-bottom: 8px; padding: 9px 12px; background: var(--bg); color: var(--text); border: 1px solid var(--line); }
+.loading::after { content: ""; display: block; height: 6px; margin-top: 12px; border-radius: 3px; background: linear-gradient(90deg, var(--line) 30%, var(--accent) 50%, var(--line) 70%) 0 0 / 200% 100%; animation: slide 1.2s linear infinite; }
+@keyframes slide { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .loading::after { animation: none; } }
 </style>
 </head>
 <body>
@@ -61,6 +69,7 @@ section { overflow-wrap: anywhere; }
             <input id="username" placeholder="Roblox username" aria-label="Roblox username" maxlength="20" autocomplete="off" required>
             <button id="go">Check user</button>
         </form>
+        <div class="recent" id="recent"></div>
     </div>
 </header>
 <main>
@@ -98,6 +107,77 @@ function stat(label, value) {
     const box = el('div')
     box.append(el('strong', value ?? 'Unknown'), el('span', label))
     return box
+}
+
+function copyButton(label, value) {
+    const btn = el('button', label)
+    btn.type = 'button'
+    btn.addEventListener('click', async () => {
+        try {
+            await navigator.clipboard.writeText(value)
+            btn.textContent = 'Copied'
+        } catch {
+            btn.textContent = 'Could not copy'
+        }
+        setTimeout(() => btn.textContent = label, 1500)
+    })
+    return btn
+}
+
+function groupsPanel(groups) {
+    const lines = groups && groups.map(g => g.name + ' (' + g.role + ')')
+    const section = panel(groups ? 'Groups (' + groups.length + ')' : 'Groups', lines)
+    if (!groups || groups.length < 6) return section
+
+    const filter = el('input', undefined, 'filter')
+    filter.placeholder = 'Filter groups'
+    filter.setAttribute('aria-label', 'Filter groups')
+    filter.addEventListener('input', () => {
+        const term = filter.value.toLowerCase()
+        section.querySelectorAll('li').forEach(li => li.hidden = !li.textContent.toLowerCase().includes(term))
+    })
+    section.querySelector('h2').after(filter)
+    return section
+}
+
+function loadRecent() {
+    try {
+        return JSON.parse(localStorage.getItem('recent')) || []
+    } catch {
+        return []
+    }
+}
+
+function showRecent() {
+    const box = document.getElementById('recent')
+    const names = loadRecent()
+    box.replaceChildren(...names.map(name => {
+        const btn = el('button', name)
+        btn.type = 'button'
+        btn.addEventListener('click', () => search(name))
+        return btn
+    }))
+    if (!names.length) return
+
+    const clear = el('button', 'Clear history')
+    clear.type = 'button'
+    clear.addEventListener('click', () => {
+        try { localStorage.removeItem('recent') } catch {}
+        showRecent()
+    })
+    box.append(clear)
+}
+
+function remember(name) {
+    const names = [name, ...loadRecent().filter(n => n !== name)].slice(0, 5)
+    try { localStorage.setItem('recent', JSON.stringify(names)) } catch {}
+    showRecent()
+}
+
+function search(name) {
+    if (button.disabled) return
+    input.value = name
+    form.requestSubmit()
 }
 
 function watchlistPanel(matches) {
@@ -138,6 +218,11 @@ function profilePanel(data) {
     stats.append(stat('Days old', days), stat('Friends', data.friends), stat('Followers', data.followers))
     stats.append(stat('Public badges', data.badges && data.badges.count + (data.badges.more ? '+' : '')))
     info.append(stats)
+    info.append(el('p', 'Joined ' + new Date(data.created).toLocaleDateString(undefined, { dateStyle: 'long' }), 'muted'))
+
+    const actions = el('div', undefined, 'actions')
+    actions.append(copyButton('Copy user ID', String(data.id)), copyButton('Copy page link', location.href))
+    info.append(actions)
     section.append(info)
     return section
 }
@@ -150,7 +235,7 @@ function show(data) {
     grid.append(
         watchlistPanel(data.matches),
         rotectorPanel(data.rotector),
-        panel('Groups', data.groups && data.groups.map(g => g.name + ' (' + g.role + ')')),
+        groupsPanel(data.groups),
         panel('Past usernames', data.pastNames),
         about
     )
@@ -161,21 +246,35 @@ function show(data) {
 form.addEventListener('submit', async event => {
     event.preventDefault()
     results.replaceChildren()
-    statusText.textContent = 'Checking...'
+    const username = input.value.trim()
+    statusText.textContent = 'Checking ' + username + '...'
+    statusText.className = 'loading'
     button.disabled = true
 
     try {
-        const res = await fetch('/api/check?username=' + encodeURIComponent(input.value.trim()))
+        const res = await fetch('/api/check?username=' + encodeURIComponent(username))
         const data = await res.json()
         if (!res.ok) throw new Error(data.error)
         statusText.textContent = ''
+        history.replaceState(null, '', '#' + data.name)
+        remember(data.name)
         show(data)
     } catch (err) {
         statusText.textContent = err.message
     }
 
+    statusText.className = ''
     button.disabled = false
 })
+
+function fromLink() {
+    const name = location.hash.slice(1)
+    if (/^\w{3,20}$/.test(name)) search(name)
+}
+
+window.addEventListener('hashchange', fromLink)
+showRecent()
+fromLink()
 </script>
 </body>
 </html>
